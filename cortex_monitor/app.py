@@ -1,14 +1,12 @@
 # ============================================================
 # Cortex Job Monitor — Backend API
-# Polls Cortex REST API every MONITOR_POLL_INTERVAL seconds.
-# Sends alerts via Gmail / Outlook / Telegram on job Success OR Failure.
-# Structured logging via Python logging module (LOG_LEVEL in .env).
+# Polls Cortex REST API every 30s, stores job history in memory,
+# sends alerts via Gmail / Telegram / Outlook on job failure.
 # Runs as a sidecar service inside dfir-iris-cortex-v2 stack.
 # ============================================================
 
 import os
 import time
-import logging
 import smtplib
 import requests
 import threading
@@ -18,32 +16,19 @@ from email.mime.text import MIMEText
 from flask import Flask, jsonify
 from flask_cors import CORS
 
-# ── Logging setup ─────────────────────────────────────────────
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-logging.basicConfig(
-    level=getattr(logging, LOG_LEVEL, logging.INFO),
-    format="%(asctime)s %(levelname)-8s [cortex_monitor] %(message)s",
-    datefmt="%Y-%m-%dT%H:%M:%S"
-)
-logger = logging.getLogger("cortex_monitor")
-
 app = Flask(__name__)
 CORS(app)
 
-# ── Config from .env ──────────────────────────────────────────
+# ── Config from .env ─────────────────────────────────────────
 CORTEX_URL     = os.getenv("CORTEX_URL",     "http://cortex:9001")
 CORTEX_API_KEY = os.getenv("CORTEX_API_KEY", "")
-POLL_INTERVAL  = int(os.getenv("MONITOR_POLL_INTERVAL", "30"))
-
-# Alert toggles
-FAILURE_ALERT_ENABLED = os.getenv("FAILURE_ALERT_ENABLED", "true").lower()  == "true"
-SUCCESS_ALERT_ENABLED = os.getenv("SUCCESS_ALERT_ENABLED", "false").lower() == "true"
+POLL_INTERVAL  = int(os.getenv("MONITOR_POLL_INTERVAL", "30"))  # seconds
 
 # Gmail
-GMAIL_ENABLED = os.getenv("GMAIL_ENABLED",  "false").lower() == "true"
-GMAIL_SENDER  = os.getenv("GMAIL_SENDER",   "")
-GMAIL_PASS    = os.getenv("GMAIL_APP_PASS",  "")
-GMAIL_TO      = os.getenv("GMAIL_TO",       "")
+GMAIL_ENABLED  = os.getenv("GMAIL_ENABLED",  "false").lower() == "true"
+GMAIL_SENDER   = os.getenv("GMAIL_SENDER",   "")
+GMAIL_PASS     = os.getenv("GMAIL_APP_PASS",  "")
+GMAIL_TO       = os.getenv("GMAIL_TO",       "")
 
 # Outlook
 OUTLOOK_ENABLED = os.getenv("OUTLOOK_ENABLED", "false").lower() == "true"
@@ -56,35 +41,16 @@ TELEGRAM_ENABLED = os.getenv("TELEGRAM_ENABLED",  "false").lower() == "true"
 TG_BOT_TOKEN     = os.getenv("TG_BOT_TOKEN",      "")
 TG_CHAT_ID       = os.getenv("TG_CHAT_ID",        "")
 
-# ── In-memory store ───────────────────────────────────────────
-job_store      = {}   # job_id -> job dict
-alerted_events = set()  # (job_id, normalized_status) already notified
+# ── In-memory job store ──────────────────────────────────────
+job_store   = {}   # job_id -> job dict
+alerted_ids = set()  # job IDs already notified
 
 HEADERS = {
     "Authorization": f"Bearer {CORTEX_API_KEY}",
     "Content-Type":  "application/json"
 }
 
-# ── Status helpers ────────────────────────────────────────────
-
-def normalize_status(status: str) -> str:
-    s = (status or "").strip().lower()
-    if s in ("success", "successful"):
-        return "success"
-    if s in ("failure", "failed"):
-        return "failure"
-    if s in ("waiting", "running", "inprogress"):
-        return "running"
-    return s or "unknown"
-
-
-def should_alert(status: str) -> bool:
-    ns = normalize_status(status)
-    return (ns == "success" and SUCCESS_ALERT_ENABLED) or \
-           (ns == "failure" and FAILURE_ALERT_ENABLED)
-
-
-# ── Cortex polling ────────────────────────────────────────────
+# ── Cortex polling ───────────────────────────────────────────
 
 def fetch_jobs():
     try:
@@ -95,73 +61,46 @@ def fetch_jobs():
             timeout=10
         )
         if resp.status_code == 200:
-            logger.debug("Cortex poll OK — %d jobs returned", len(resp.json()))
             return resp.json()
-        logger.warning("Cortex poll returned HTTP %s", resp.status_code)
-    except Exception as exc:
-        logger.error("Cortex poll error: %s", exc)
+    except Exception as e:
+        print(f"[monitor] Cortex poll error: {e}")
     return []
 
 
 def poll_loop():
-    logger.info("Starting poll loop → %s every %ds", CORTEX_URL, POLL_INTERVAL)
-    logger.info(
-        "Alert config — FAILURE_ALERT=%s  SUCCESS_ALERT=%s  "
-        "Gmail=%s  Outlook=%s  Telegram=%s",
-        FAILURE_ALERT_ENABLED, SUCCESS_ALERT_ENABLED,
-        GMAIL_ENABLED, OUTLOOK_ENABLED, TELEGRAM_ENABLED
-    )
+    print(f"[monitor] Polling Cortex at {CORTEX_URL} every {POLL_INTERVAL}s")
     while True:
         jobs = fetch_jobs()
         for job in jobs:
-            jid    = job.get("id") or job.get("_id", "")
-            status = job.get("status", "Unknown")
-            ns     = normalize_status(status)
-
+            jid = job.get("id") or job.get("_id", "")
             job_store[jid] = {
-                "id":         jid,
-                "analyzer":   job.get("workerName", job.get("analyzerName", "Unknown")),
-                "status":     status,
-                "observable": job.get("data",      ""),
-                "dataType":   job.get("dataType",   ""),
-                "startedAt":  job.get("startDate",  ""),
-                "endedAt":    job.get("endDate",    ""),
-                "createdAt":  job.get("createdAt",  ""),
+                "id":        jid,
+                "analyzer":  job.get("workerName", job.get("analyzerName", "Unknown")),
+                "status":    job.get("status", "Unknown"),
+                "observable": job.get("data",   ""),
+                "dataType":  job.get("dataType", ""),
+                "startedAt": job.get("startDate", ""),
+                "endedAt":   job.get("endDate",   ""),
+                "createdAt": job.get("createdAt", ""),
             }
-
-            event_key = (jid, ns)
-            if should_alert(status) and event_key not in alerted_events:
-                alerted_events.add(event_key)
-                logger.info(
-                    "ALERT triggered — job_id=%s status=%s analyzer=%s observable=%s",
-                    jid, ns.upper(), job_store[jid]["analyzer"], job_store[jid]["observable"]
-                )
+            status = job.get("status", "").lower()
+            if status in ("failure", "failed") and jid not in alerted_ids:
+                alerted_ids.add(jid)
                 send_alerts(job_store[jid])
-            else:
-                logger.debug("No alert — job_id=%s status=%s", jid, ns)
-
         time.sleep(POLL_INTERVAL)
 
 
-# ── Notification builders ─────────────────────────────────────
+# ── Notification senders ─────────────────────────────────────
 
 def build_subject(job):
-    ns    = normalize_status(job["status"]).upper()
-    emoji = "SUCCESS" if ns == "SUCCESS" else "FAILED"
-    return f"[Cortex Alert] Job {emoji} \u2014 {job['analyzer']} | {job['observable']}"
+    return f"[Cortex Alert] Job FAILED — {job['analyzer']} | {job['observable']}"
 
 
 def build_html_body(job):
-    ns    = normalize_status(job["status"])
-    color = "#3fb950" if ns == "success" else "#f85149"
-    icon  = "&#x2705;" if ns == "success" else "&#x26A0;"
-    label = "SUCCEEDED" if ns == "success" else "FAILED"
     return f"""
     <html><body style="font-family:Arial,sans-serif;background:#0d1117;color:#c9d1d9;padding:20px">
-      <h2 style="color:{color}">{icon} Cortex Job {label}</h2>
-      <table style="border-collapse:collapse;width:100%;max-width:700px">
-        <tr><td style="padding:8px;border:1px solid #30363d"><b>Status</b></td>
-            <td style="padding:8px;border:1px solid #30363d;color:{color}"><b>{job['status']}</b></td></tr>
+      <h2 style="color:#f85149">&#x26A0; Cortex Job Failed</h2>
+      <table style="border-collapse:collapse;width:100%;max-width:600px">
         <tr><td style="padding:8px;border:1px solid #30363d"><b>Analyzer</b></td>
             <td style="padding:8px;border:1px solid #30363d">{job['analyzer']}</td></tr>
         <tr><td style="padding:8px;border:1px solid #30363d"><b>Observable</b></td>
@@ -169,7 +108,7 @@ def build_html_body(job):
         <tr><td style="padding:8px;border:1px solid #30363d"><b>Data Type</b></td>
             <td style="padding:8px;border:1px solid #30363d">{job['dataType']}</td></tr>
         <tr><td style="padding:8px;border:1px solid #30363d"><b>Job ID</b></td>
-            <td style="padding:8px;border:1px solid #30363d;font-family:monospace;font-size:12px">{job['id']}</td></tr>
+            <td style="padding:8px;border:1px solid #30363d">{job['id']}</td></tr>
         <tr><td style="padding:8px;border:1px solid #30363d"><b>Started</b></td>
             <td style="padding:8px;border:1px solid #30363d">{job['startedAt']}</td></tr>
         <tr><td style="padding:8px;border:1px solid #30363d"><b>Ended</b></td>
@@ -179,8 +118,6 @@ def build_html_body(job):
     </body></html>
     """
 
-
-# ── Notification senders ──────────────────────────────────────
 
 def send_gmail(job):
     if not GMAIL_ENABLED or not GMAIL_SENDER or not GMAIL_PASS:
@@ -194,9 +131,9 @@ def send_gmail(job):
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
             s.login(GMAIL_SENDER, GMAIL_PASS)
             s.sendmail(GMAIL_SENDER, GMAIL_TO, msg.as_string())
-        logger.info("Gmail alert sent — job_id=%s to=%s", job["id"], GMAIL_TO)
-    except Exception as exc:
-        logger.error("Gmail send error — job_id=%s error=%s", job["id"], exc)
+        print(f"[monitor] Gmail alert sent for job {job['id']}")
+    except Exception as e:
+        print(f"[monitor] Gmail error: {e}")
 
 
 def send_outlook(job):
@@ -213,45 +150,41 @@ def send_outlook(job):
             s.starttls()
             s.login(OUTLOOK_SENDER, OUTLOOK_PASS)
             s.sendmail(OUTLOOK_SENDER, OUTLOOK_TO, msg.as_string())
-        logger.info("Outlook alert sent — job_id=%s to=%s", job["id"], OUTLOOK_TO)
-    except Exception as exc:
-        logger.error("Outlook send error — job_id=%s error=%s", job["id"], exc)
+        print(f"[monitor] Outlook alert sent for job {job['id']}")
+    except Exception as e:
+        print(f"[monitor] Outlook error: {e}")
 
 
 def send_telegram(job):
     if not TELEGRAM_ENABLED or not TG_BOT_TOKEN or not TG_CHAT_ID:
         return
     try:
-        ns   = normalize_status(job["status"])
-        icon = "\u2705" if ns == "success" else "\U0001F6A8"
         text = (
-            f"{icon} *Cortex Job {ns.upper()}*\n"
+            f"\U0001F6A8 *Cortex Job FAILED*\n"
             f"Analyzer: `{job['analyzer']}`\n"
             f"Observable: `{job['observable']}`\n"
             f"Type: `{job['dataType']}`\n"
             f"Job ID: `{job['id']}`\n"
             f"Time: `{job['endedAt']}`"
         )
-        resp = requests.post(
+        requests.post(
             f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
             json={"chat_id": TG_CHAT_ID, "text": text, "parse_mode": "Markdown"},
             timeout=10
         )
-        if resp.status_code == 200:
-            logger.info("Telegram alert sent — job_id=%s chat_id=%s", job["id"], TG_CHAT_ID)
-        else:
-            logger.warning("Telegram returned HTTP %s — %s", resp.status_code, resp.text)
-    except Exception as exc:
-        logger.error("Telegram send error — job_id=%s error=%s", job["id"], exc)
+        print(f"[monitor] Telegram alert sent for job {job['id']}")
+    except Exception as e:
+        print(f"[monitor] Telegram error: {e}")
 
 
 def send_alerts(job):
+    print(f"[monitor] FAILURE detected — job {job['id']} ({job['analyzer']}) — sending alerts")
     send_gmail(job)
     send_outlook(job)
     send_telegram(job)
 
 
-# ── REST API (consumed by frontend) ───────────────────────────
+# ── REST API (consumed by the frontend) ──────────────────────
 
 @app.route("/api/jobs", methods=["GET"])
 def get_jobs():
@@ -261,32 +194,26 @@ def get_jobs():
 
 @app.route("/api/stats", methods=["GET"])
 def get_stats():
-    statuses = [normalize_status(j["status"]) for j in job_store.values()]
-    total   = len(statuses)
-    success = statuses.count("success")
-    failure = statuses.count("failure")
-    running = statuses.count("running")
+    statuses = [j["status"].lower() for j in job_store.values()]
+    total    = len(statuses)
+    success  = sum(1 for s in statuses if s in ("success", "successful"))
+    failure  = sum(1 for s in statuses if s in ("failure", "failed"))
+    running  = sum(1 for s in statuses if s in ("waiting", "running", "inprogress"))
     return jsonify({
-        "total":        total,
-        "success":      success,
-        "failure":      failure,
-        "running":      running,
+        "total":   total,
+        "success": success,
+        "failure": failure,
+        "running": running,
         "last_updated": datetime.utcnow().isoformat() + "Z"
     })
 
 
 @app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({
-        "status":                 "ok",
-        "cortex_url":             CORTEX_URL,
-        "failure_alert_enabled": FAILURE_ALERT_ENABLED,
-        "success_alert_enabled": SUCCESS_ALERT_ENABLED,
-        "poll_interval_seconds": POLL_INTERVAL,
-    })
+    return jsonify({"status": "ok", "cortex_url": CORTEX_URL})
 
 
-# ── Startup ───────────────────────────────────────────────────
+# ── Startup ──────────────────────────────────────────────────
 if __name__ == "__main__":
     t = threading.Thread(target=poll_loop, daemon=True)
     t.start()
