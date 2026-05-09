@@ -53,16 +53,16 @@
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────────────────┐
+┌────────────────────────────────────────────────────────────────┐
 │              DFIR-IRIS (iris_backend network)                  │
 │  nginx:443  →  app:8000  ↔  worker (celery)                  │
 │                    │  iris_cortex_analyzer_module             │
-└─────────────────┼───────────────────────────────────────────┘
+└─────────────────┼─────────────────────────────────────────┘
                  │ cortex4py REST (http://cortex:9001)
-┌───────────────┼───────────────────────────────────────────────┐
+┌───────────────┼───────────────────────────────────────────────────────┐
 │               ▼        Cortex 4.0.0 (cortex_net)               │
 │  cortex:9001  →  elasticsearch:9200 (8.x, xpack.security=off) │
-└──────────────────────────────────────────────────────────────┘
+└────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -157,9 +157,30 @@ cortex_es              running (healthy)
 ### Step 4 — IRIS first login
 
 1. Open: **https://\<SERVER-IP\>**
-2. Accept self-signed cert warning
-3. Login: `administrator` / `administrator`
-4. **Change password immediately**
+2. Accept the self-signed certificate warning
+3. Log in with username **`administrator`**
+
+#### 🔑 Finding Your Auto-Generated Password
+
+IRIS generates a random administrator password on first boot. Run this command to retrieve it:
+
+```bash
+docker logs iriswebapp_app 2>&1 | grep -A 5 -i "administrator"
+```
+
+Look for a line like:
+```
+IRIS administrator password: 292oiw123
+```
+
+> 💡 **Tip:** You can follow the logs live as the container starts up:
+> ```bash
+> docker logs -f iriswebapp_app
+> ```
+> The password is printed near the top — scroll up or grep for `administrator`.
+
+4. **Change your password immediately** after first login:
+   - Click your username (top-right) → **My Profile** → **Change Password**
 
 ---
 
