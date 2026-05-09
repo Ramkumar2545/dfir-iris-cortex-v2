@@ -135,6 +135,8 @@ Wait ~90s for all services to become healthy:
 docker compose ps
 ```
 
+
+
 Expected:
 ```
 NAME                   STATUS
@@ -146,6 +148,11 @@ iriswebapp_db          running (healthy)
 cortex                 running (healthy)
 cortex_es              running (healthy)
 ```
+
+```
+TO FIND DFIR_IRIS PASSWORD
+docker logs -f iriswebapp_app                           --CHECK THE NAME OF USERNAME ADMINISTRATOR and Password -292oiw123
+
 
 ---
 
