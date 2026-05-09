@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cortex Job Monitor</title>
+  <style>
+    :root {
+      --bg:      #0d1117;
+      --surface: #161b22;
+      --border:  #30363d;
+      --text:    #c9d1d9;
+      --muted:   #8b949e;
+      --blue:    #58a6ff;
+      --green:   #3fb950;
+      --red:     #f85149;
+      --yellow:  #d29922;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 14px;
+    }
+
+    /* ── Header ── */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { font-size: 18px; font-weight: 600; }
+    header span { font-size: 12px; color: var(--muted); margin-left: auto; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); display: inline-block; }
+
+    /* ── Stat cards ── */
+    .stats {
+      display: flex;
+      gap: 16px;
+      padding: 20px 24px;
+      flex-wrap: wrap;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 24px;
+      min-width: 140px;
+      flex: 1;
+    }
+    .card .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .6px; }
+    .card .value { font-size: 32px; font-weight: 700; }
+    .card.total   .value { color: var(--blue); }
+    .card.success .value { color: var(--green); }
+    .card.failure .value { color: var(--red); }
+    .card.running .value { color: var(--yellow); }
+
+    /* ── Controls ── */
+    .controls {
+      padding: 0 24px 12px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    input[type=text] {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      padding: 6px 12px;
+      font-size: 13px;
+      width: 240px;
+    }
+    select {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .refresh-btn {
+      background: var(--blue);
+      color: #0d1117;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 16px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .refresh-btn:hover { opacity: .85; }
+
+    /* ── Table ── */
+    .table-wrap {
+      padding: 0 24px 32px;
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    thead th {
+      background: #1c2128;
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .5px;
+      padding: 10px 14px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    tbody tr { border-top: 1px solid var(--border); }
+    tbody tr:hover { background: #1c2128; }
+    tbody td { padding: 10px 14px; vertical-align: middle; }
+
+    /* ── Status badges ── */
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .4px;
+    }
+    .badge-success { background: rgba(63,185,80,.15); color: var(--green); }
+    .badge-failure { background: rgba(248,81,73,.15); color: var(--red); }
+    .badge-running { background: rgba(210,153,34,.15); color: var(--yellow); }
+    .badge-unknown { background: rgba(139,148,158,.15); color: var(--muted); }
+
+    .empty { text-align: center; padding: 40px; color: var(--muted); }
+    .updated { font-size: 11px; color: var(--muted); margin-left: auto; }
+  </style>
+</head>
+<body>
+
+<header>
+  <span class="dot" id="liveIndicator"></span>
+  <h1>Cortex Job Monitor</h1>
+  <span id="updatedAt">Loading&hellip;</span>
+</header>
+
+<div class="stats">
+  <div class="card total">  <div class="label">Total Jobs</div>  <div class="value" id="cTotal">—</div></div>
+  <div class="card success"><div class="label">Success</div>     <div class="value" id="cSuccess">—</div></div>
+  <div class="card failure"><div class="label">Failed</div>      <div class="value" id="cFailure">—</div></div>
+  <div class="card running"><div class="label">Running</div>     <div class="value" id="cRunning">—</div></div>
+</div>
+
+<div class="controls">
+  <input type="text"  id="searchInput"  placeholder="Search analyzer, observable…" oninput="renderTable()" />
+  <select id="statusFilter" onchange="renderTable()">
+    <option value="">All Status</option>
+    <option value="Success">Success</option>
+    <option value="Failure">Failure</option>
+    <option value="Running">Running</option>
+  </select>
+  <button class="refresh-btn" onclick="loadData()">⟳ Refresh</button>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Analyzer</th>
+        <th>Observable</th>
+        <th>Type</th>
+        <th>Status</th>
+        <th>Started</th>
+        <th>Ended</th>
+        <th>Job ID</th>
+      </tr>
+    </thead>
+    <tbody id="jobTable"><tr><td colspan="8" class="empty">Loading jobs…</td></tr></tbody>
+  </table>
+</div>
+
+<script>
+  // ── Config — change if you expose monitor on a different port ──
+  const API = window.location.origin.replace(/:.*$/, ':5050');
+  // If dashboard is served from port 5050 directly:
+  // const API = '';
+
+  let allJobs = [];
+
+  function badgeClass(status) {
+    const s = (status || '').toLowerCase();
+    if (s === 'success' || s === 'successful') return 'badge-success';
+    if (s === 'failure' || s === 'failed')     return 'badge-failure';
+    if (s === 'waiting' || s === 'running' || s === 'inprogress') return 'badge-running';
+    return 'badge-unknown';
+  }
+
+  function fmt(ts) {
+    if (!ts) return '—';
+    try {
+      const d = new Date(typeof ts === 'number' ? ts : ts);
+      return d.toLocaleString();
+    } catch { return ts; }
+  }
+
+  function renderTable() {
+    const q      = document.getElementById('searchInput').value.toLowerCase();
+    const sf     = document.getElementById('statusFilter').value.toLowerCase();
+    const tbody  = document.getElementById('jobTable');
+    const filtered = allJobs.filter(j => {
+      const matchQ  = !q || (j.analyzer||'').toLowerCase().includes(q) || (j.observable||'').toLowerCase().includes(q);
+      const matchSt = !sf  || (j.status||'').toLowerCase().includes(sf);
+      return matchQ && matchSt;
+    });
+
+    if (!filtered.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="empty">No jobs found.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.map((j, i) => `
+      <tr>
+        <td style="color:var(--muted)">${i + 1}</td>
+        <td><strong>${j.analyzer || '—'}</strong></td>
+        <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${j.observable}">${j.observable || '—'}</td>
+        <td style="color:var(--muted)">${j.dataType || '—'}</td>
+        <td><span class="badge ${badgeClass(j.status)}">${j.status || 'Unknown'}</span></td>
+        <td style="color:var(--muted);white-space:nowrap">${fmt(j.startedAt)}</td>
+        <td style="color:var(--muted);white-space:nowrap">${fmt(j.endedAt)}</td>
+        <td style="font-size:11px;color:var(--muted);font-family:monospace">${(j.id||'').slice(0,16)}…</td>
+      </tr>
+    `).join('');
+  }
+
+  async function loadData() {
+    try {
+      const [statsRes, jobsRes] = await Promise.all([
+        fetch(`${API}/api/stats`),
+        fetch(`${API}/api/jobs`)
+      ]);
+      const stats = await statsRes.json();
+      const jobs  = await jobsRes.json();
+
+      document.getElementById('cTotal').textContent   = stats.total;
+      document.getElementById('cSuccess').textContent = stats.success;
+      document.getElementById('cFailure').textContent = stats.failure;
+      document.getElementById('cRunning').textContent = stats.running;
+      document.getElementById('updatedAt').textContent = 'Updated: ' + new Date(stats.last_updated).toLocaleTimeString();
+
+      // Pulse the live indicator
+      const dot = document.getElementById('liveIndicator');
+      dot.style.background = '#f85149';
+      setTimeout(() => { dot.style.background = '#3fb950'; }, 400);
+
+      allJobs = jobs;
+      renderTable();
+    } catch (err) {
+      console.error('Monitor API error:', err);
+      document.getElementById('jobTable').innerHTML =
+        '<tr><td colspan="8" class="empty">⚠ Cannot reach monitor backend. Is it running on port 5050?</td></tr>';
+    }
+  }
+
+  // Auto-refresh every 30 seconds
+  loadData();
+  setInterval(loadData, 30000);
+</script>
+
+</body>
+</html>
