@@ -218,6 +218,36 @@ services:
           memory: 2g
     memswap_limit: 2g
 
+  # ── Cortex Job Monitor ──────────────────────────────────────
+  # Dashboard:  http://localhost:5050              (frontend)
+  # Backend API: http://localhost:5050/api/jobs   (JSON)
+  # Polls Cortex every MONITOR_POLL_INTERVAL seconds.
+  # Sends alerts via Gmail / Outlook / Telegram on job failure.
+  # All secrets are read from .env — never hardcoded.
+
+  cortex-monitor:
+    build: ./cortex_monitor
+    container_name: cortex_monitor
+    restart: unless-stopped
+    env_file: [.env]
+    # Serve the static frontend from inside the container
+    volumes:
+      - ./frontend:/app/frontend:ro
+    ports:
+      - "5050:5050"
+    environment:
+      # Internal Cortex URL (Docker DNS — no port exposure needed)
+      CORTEX_URL: http://cortex:9001
+      MONITOR_POLL_INTERVAL: "${MONITOR_POLL_INTERVAL:-30}"
+    depends_on:
+      cortex:
+        condition: service_healthy
+    networks: [cortex_net, iris_backend]
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
 volumes:
   db_data:
   iris-downloads:
