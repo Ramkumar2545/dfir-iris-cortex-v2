@@ -57,11 +57,8 @@ services:
     command: ["nohup", "./iris-entrypoint.sh", "iriswebapp"]
     restart: unless-stopped
     env_file: [.env]
-    # Bypass __pycache__ so bind-mounted patches are always loaded fresh
     environment:
       - PYTHONPYCACHEPREFIX=/tmp/iris_pycache
-    # extra_hosts: allows reaching Docker host via host.docker.internal.
-    # If 'cortex' DNS fails, use http://host.docker.internal:9001 as cortex_url.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -71,7 +68,6 @@ services:
       - iris-downloads:/home/iris/downloads
       - user_templates:/home/iris/user_templates
       - server_data:/home/iris/server_data
-      # Patched IRIS internals — fixes HMAC serialization crash and module loading
       - ./patches/updater.py:/iriswebapp/app/iris_engine/updater/updater.py:ro
       - ./patches/tasks.py:/iriswebapp/app/iris_engine/tasker/tasks.py:ro
       - ./patches/module_handler.py:/iriswebapp/app/iris_engine/module_handler/module_handler.py:ro
@@ -99,10 +95,7 @@ services:
     env_file: [.env]
     environment:
       - IRIS_WORKER=1
-      # Bypass __pycache__ so bind-mounted patches are always loaded fresh
       - PYTHONPYCACHEPREFIX=/tmp/iris_pycache
-    # extra_hosts: allows reaching Docker host via host.docker.internal.
-    # If 'cortex' DNS fails, use http://host.docker.internal:9001 as cortex_url.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -112,7 +105,6 @@ services:
       - iris-downloads:/home/iris/downloads
       - user_templates:/home/iris/user_templates
       - server_data:/home/iris/server_data
-      # Patched IRIS internals — fixes HMAC serialization crash and module loading
       - ./patches/updater.py:/iriswebapp/app/iris_engine/updater/updater.py:ro
       - ./patches/tasks.py:/iriswebapp/app/iris_engine/tasker/tasks.py:ro
       - ./patches/module_handler.py:/iriswebapp/app/iris_engine/module_handler/module_handler.py:ro
@@ -189,8 +181,6 @@ services:
     environment:
       JAVA_OPTS: "-Xms1g -Xmx1g -XX:MaxMetaspaceSize=400m -XX:ReservedCodeCacheSize=256m"
       es_uri: http://cortex_es:9200
-      # Use exact native variables so the Cortex entrypoint catches them
-      # This forces "File Mode" and prevents the STDIN JSONDecodeError
       job_directory: /opt/cortex-jobs
       docker_job_directory: ${PROJECT_ROOT}/cortex/jobs
     volumes:
@@ -206,7 +196,6 @@ services:
         condition: service_healthy
     networks: [cortex_net, iris_backend]
     healthcheck:
-      # Cortex 4.x — correct endpoint is /api/status (no /cortex prefix)
       test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://localhost:9001/api/status | grep -qE '^(200|520)$'"]
       start_period: 90s
       interval: 15s
@@ -219,30 +208,36 @@ services:
     memswap_limit: 2g
 
   # ── Cortex Job Monitor ──────────────────────────────────────
-  # Dashboard:  http://localhost:5050              (frontend)
-  # Backend API: http://localhost:5050/api/jobs   (JSON)
-  # Polls Cortex every MONITOR_POLL_INTERVAL seconds.
-  # Sends alerts via Gmail / Outlook / Telegram on job failure.
-  # All secrets are read from .env — never hardcoded.
+  # Dashboard:   http://localhost:5050
+  # API:         http://localhost:5050/api/jobs
+  # Health:      http://localhost:5050/api/health
+  # Logs:        docker logs -f cortex_monitor
+  # Alerts on:   job Success (SUCCESS_ALERT_ENABLED) and/or Failure (FAILURE_ALERT_ENABLED)
 
   cortex-monitor:
     build: ./cortex_monitor
     container_name: cortex_monitor
     restart: unless-stopped
     env_file: [.env]
-    # Serve the static frontend from inside the container
     volumes:
       - ./frontend:/app/frontend:ro
     ports:
       - "5050:5050"
     environment:
-      # Internal Cortex URL (Docker DNS — no port exposure needed)
-      CORTEX_URL: http://cortex:9001
-      MONITOR_POLL_INTERVAL: "${MONITOR_POLL_INTERVAL:-30}"
+      CORTEX_URL:              http://cortex:9001
+      MONITOR_POLL_INTERVAL:   "${MONITOR_POLL_INTERVAL:-30}"
+      LOG_LEVEL:               "${LOG_LEVEL:-INFO}"
+      FAILURE_ALERT_ENABLED:   "${FAILURE_ALERT_ENABLED:-true}"
+      SUCCESS_ALERT_ENABLED:   "${SUCCESS_ALERT_ENABLED:-false}"
     depends_on:
       cortex:
         condition: service_healthy
     networks: [cortex_net, iris_backend]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     deploy:
       resources:
         limits:
