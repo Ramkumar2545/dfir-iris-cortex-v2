@@ -150,8 +150,6 @@ cortex_es              running (healthy)
 ```
 
 ```
-TO FIND DFIR_IRIS PASSWORD
-docker logs -f iriswebapp_app                           --CHECK THE NAME OF USERNAME ADMINISTRATOR and Password -292oiw123
 
 
 ---
