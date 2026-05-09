@@ -83,7 +83,7 @@ docker compose up -d
 # 4. Install IRIS-Cortex module
 bash scripts/install_module.sh
 
-# 5. Configure module in IRIS UI (see Step 7 below)
+# 5. Configure module in IRIS UI (see Step 6 below)
 ```
 
 ---
