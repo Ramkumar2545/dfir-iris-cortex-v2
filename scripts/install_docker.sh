@@ -117,8 +117,30 @@ elif [ "${OS_FAMILY}" = "rpm" ]; then
         ok "Docker installed on Amazon Linux 2"
         exit 0
       else
-        # Amazon Linux 2023
-        DOCKER_REPO="https://download.docker.com/linux/rhel/docker-ce.repo"
+        # Amazon Linux 2023 — confirmed by a repeated identical failure that
+        # this is not transient: download.docker.com/linux/rhel/docker-ce.repo
+        # does not support Amazon Linux at all (Docker's upstream RPM repo has
+        # no Amazon Linux target, only rhel/centos/fedora), so pointing amzn
+        # 2023 at the rhel repo resolves a package set with dependencies dnf
+        # cannot satisfy on this distro. Amazon Linux 2023 ships its own
+        # native "docker" package (Amazon's own build, not Docker Inc.'s
+        # docker-ce) in its default repos -- install that directly instead and
+        # skip the shared download.docker.com RPM path entirely below, same
+        # as the Amazon Linux 2 branch above.
+        info "Amazon Linux 2023 detected — using native docker package (Docker's upstream repo does not support Amazon Linux)"
+        ${PKG_MGR} install -y docker
+        systemctl enable --now docker
+        if ! docker compose version >/dev/null 2>&1; then
+          info "docker compose plugin not bundled — installing manually"
+          COMPOSE_VER=$(curl -fsSL https://api.github.com/repos/docker/compose/releases/latest \
+            | grep '"tag_name"' | sed 's/.*: "\(.*\)".*/\1/')
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -SL "https://github.com/docker/compose/releases/download/${COMPOSE_VER}/docker-compose-linux-$(uname -m)" \
+            -o /usr/local/lib/docker/cli-plugins/docker-compose
+          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+        fi
+        ok "Docker installed on Amazon Linux 2023 (native package)"
+        exit 0
       fi
       ;;
     *)
