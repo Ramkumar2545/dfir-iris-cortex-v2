@@ -35,8 +35,6 @@ services:
   db:
     image: ghcr.io/dfir-iris/iriswebapp_db:${IRIS_VERSION:-v2.4.27}
     container_name: iriswebapp_db
-    ports:
-     - "192.168.91.11:5433:5432"
     restart: unless-stopped
     env_file: [.env]
     volumes:
